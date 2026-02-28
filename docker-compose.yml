@@ -1,0 +1,111 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: ap-food-postgres
+    environment:
+      POSTGRES_USER: apfood_user
+      POSTGRES_PASSWORD: apfood_password_change_me
+      POSTGRES_DB: ap_food_distribution
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./scripts/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U apfood_user -d ap_food_distribution"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - ap-food-network
+
+  # FastAPI Backend
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: ap-food-backend
+    environment:
+      DATABASE_URL: postgresql://apfood_user:apfood_password_change_me@postgres:5432/ap_food_distribution
+      SECRET_KEY: your-secret-key-change-in-production
+      ALGORITHM: HS256
+      ACCESS_TOKEN_EXPIRE_MINUTES: 30
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_S3_BUCKET: ap-food-distribution
+      AWS_REGION: ap-south-1
+      DEBUG: "False"
+      CORS_ORIGINS: http://localhost:3000,http://localhost:8081
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+    networks:
+      - ap-food-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Web Dashboard (Next.js) - Optional: Use Vercel for production
+  # web:
+  #   build:
+  #     context: .
+  #     dockerfile: Dockerfile
+  #   container_name: ap-food-web
+  #   environment:
+  #     NEXT_PUBLIC_API_URL: http://localhost:8000/api
+  #   ports:
+  #     - "3000:3000"
+  #   depends_on:
+  #     - backend
+  #   volumes:
+  #     - .:/app
+  #   command: npm run dev
+  #   networks:
+  #     - ap-food-network
+
+  # pgAdmin - Database Management UI (Optional)
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: ap-food-pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@example.com
+      PGADMIN_DEFAULT_PASSWORD: admin
+    ports:
+      - "5050:80"
+    depends_on:
+      - postgres
+    networks:
+      - ap-food-network
+    profiles:
+      - optional
+
+  # Adminer - Simple Database UI (Optional, Lightweight)
+  adminer:
+    image: adminer:latest
+    container_name: ap-food-adminer
+    ports:
+      - "8080:8080"
+    depends_on:
+      - postgres
+    networks:
+      - ap-food-network
+    profiles:
+      - optional
+
+volumes:
+  postgres_data:
+    driver: local
+
+networks:
+  ap-food-network:
+    driver: bridge
